@@ -11,6 +11,6 @@ object Prefs {
     fun enabled(c: Context): Boolean = sp(c).getBoolean("enabled", false)
     fun setEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("enabled", v).apply()
 
-    fun root(c: Context): Boolean = sp(c).getBoolean("root", false)
-    fun setRoot(c: Context, v: Boolean) = sp(c).edit().putBoolean("root", v).apply()
+    fun hibernate(c: Context): Boolean = sp(c).getBoolean("hibernate", false)
+    fun setHibernate(c: Context, v: Boolean) = sp(c).edit().putBoolean("hibernate", v).apply()
 }

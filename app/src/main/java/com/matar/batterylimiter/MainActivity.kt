@@ -19,6 +19,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import android.graphics.Typeface
 
 class MainActivity : Activity() {
@@ -111,24 +112,46 @@ class MainActivity : Activity() {
         }
         root.addView(monitor)
 
-        val rootSwitch = Switch(this).apply {
-            text = "Mode root (expérimental : coupe réellement la charge)"
+        root.addView(Switch(this).apply {
+            text = "Hibernation : arrêter les applications en arrière-plan au branchement"
             textSize = 14f
-            isChecked = Prefs.root(this@MainActivity)
+            isChecked = Prefs.hibernate(this@MainActivity)
             setPadding(0, dp(8), 0, dp(8))
-            setOnCheckedChangeListener { _, on ->
-                Prefs.setRoot(this@MainActivity, on)
-                if (Prefs.enabled(this@MainActivity)) ChargeService.start(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> Prefs.setHibernate(this@MainActivity, on) }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Hiberner les applications maintenant"
+            setOnClickListener {
+                Thread {
+                    val n = Hibernator.run(applicationContext)
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Demande envoyée à $n applications",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }.start()
             }
-        }
-        root.addView(rootSwitch)
+        })
+
+        root.addView(Button(this).apply {
+            text = "Mode économie d'énergie du système"
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Réglage indisponible", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
 
         root.addView(TextView(this).apply {
             textSize = 14f
             setPadding(0, dp(16), 0, dp(16))
-            text = "Sans root, Android interdit à une application d'arrêter la charge : " +
-                "l'application déclenche une alarme et une notification dès que la limite " +
-                "est atteinte, pour que vous débranchiez le chargeur. L'alarme s'arrête " +
+            text = "Quand le téléphone est branché et atteint la limite, une alarme et une " +
+                "notification vous demandent de débrancher le chargeur. L'alarme s'arrête " +
                 "au débranchement."
         })
 

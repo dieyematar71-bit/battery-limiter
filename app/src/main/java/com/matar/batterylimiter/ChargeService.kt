@@ -16,13 +16,16 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.BatteryManager
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
-import java.util.concurrent.Executors
 
+/**
+ * Économie d'énergie : sur batterie, le service ne reçoit AUCUN événement de niveau
+ * (seuls branchement/débranchement l'intéressent). Le niveau n'est surveillé que
+ * pendant que le chargeur est branché, et la notification n'est mise à jour que
+ * lorsque le pourcentage change réellement.
+ */
 class ChargeService : Service() {
 
     companion object {
@@ -42,18 +45,25 @@ class ChargeService : Service() {
     }
 
     private var ringtone: Ringtone? = null
+    private var alerting = false
     private var muted = false
+    private var hibernated = false
+    private var batteryRegistered = false
+    private var lastPct = -1
+    private var lastPlugged = false
+    private var lastLimit = -1
 
-    @Volatile private var blocked = false
-    @Volatile private var attempting = false
-    @Volatile private var rootFailed = false
-
-    private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor()
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
+    private val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
 
-    private val receiver = object : BroadcastReceiver() {
+    private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) = handle(i)
+    }
+
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_POWER_CONNECTED) watchBattery() else onUnplugged()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -75,7 +85,13 @@ class ChargeService : Service() {
         } else {
             startForeground(ID_STATUS, n)
         }
-        registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        registerReceiver(
+            powerReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -84,48 +100,79 @@ class ChargeService : Service() {
             stopAlert()
             return START_STICKY
         }
-        // (Re)démarrage : on relit les réglages et on réévalue l'état actuel.
-        rootFailed = false
+        // (Re)démarrage : relire les réglages et réévaluer l'état actuel.
         muted = false
-        registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { handle(it) }
+        lastPct = -1
+        val sticky = registerReceiver(null, batteryFilter)
+        if (sticky != null && sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) {
+            watchBattery()
+        } else {
+            onUnplugged()
+        }
         return START_STICKY
     }
 
-    private fun handle(i: Intent) {
+    private fun percent(i: Intent): Int {
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-        if (level < 0 || scale <= 0) return
-        val pct = level * 100 / scale
+        return if (level < 0 || scale <= 0) -1 else level * 100 / scale
+    }
+
+    /** Branché : on écoute le niveau de batterie. */
+    private fun watchBattery() {
+        if (!batteryRegistered) {
+            registerReceiver(batteryReceiver, batteryFilter) // livre aussitôt l'état courant
+            batteryRegistered = true
+        } else {
+            registerReceiver(null, batteryFilter)?.let { handle(it) }
+        }
+    }
+
+    /** Débranché : on arrête d'écouter le niveau. */
+    private fun onUnplugged() {
+        if (batteryRegistered) {
+            unregisterReceiver(batteryReceiver)
+            batteryRegistered = false
+        }
+        stopAlert()
+        muted = false
+        hibernated = false
+        registerReceiver(null, batteryFilter)?.let {
+            val pct = percent(it)
+            if (pct >= 0) updateStatus(pct, false, Prefs.limit(this))
+        }
+    }
+
+    private fun handle(i: Intent) {
+        val pct = percent(i)
+        if (pct < 0) return
         val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         val limit = Prefs.limit(this)
+        updateStatus(pct, plugged, limit)
 
-        val state = if (plugged) "en charge" else "sur batterie"
-        nm.notify(ID_STATUS, statusNotification("Batterie $pct % • $state • limite $limit %"))
+        if (!plugged) {
+            hibernated = false
+        } else if (Prefs.hibernate(this) && !hibernated) {
+            hibernated = true // une seule fois par branchement
+            val ctx = applicationContext
+            Thread { Hibernator.run(ctx) }.start()
+        }
 
         if (plugged && pct >= limit) {
-            if (Prefs.root(this) && !rootFailed) {
-                if (!blocked && !attempting) {
-                    attempting = true
-                    io.execute {
-                        val ok = RootCharger.setCharging(false)
-                        blocked = ok
-                        rootFailed = !ok
-                        attempting = false
-                        if (!ok) main.post { if (!muted) startAlert(pct, limit) }
-                    }
-                }
-            } else if (!muted) {
-                startAlert(pct, limit)
-            }
+            if (!muted) startAlert(pct, limit)
         } else {
             stopAlert()
             muted = false
-            // Hystérésis : on rétablit la charge 3 % sous la limite (ou au débranchement).
-            if (blocked && (!plugged || pct <= limit - 3)) {
-                blocked = false
-                io.execute { RootCharger.setCharging(true) }
-            }
         }
+    }
+
+    private fun updateStatus(pct: Int, plugged: Boolean, limit: Int) {
+        if (pct == lastPct && plugged == lastPlugged && limit == lastLimit) return
+        lastPct = pct
+        lastPlugged = plugged
+        lastLimit = limit
+        val state = if (plugged) "branché" else "sur batterie"
+        nm.notify(ID_STATUS, statusNotification("Batterie $pct % • $state • limite $limit %"))
     }
 
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
@@ -138,11 +185,14 @@ class ChargeService : Service() {
             .setContentTitle("Limiteur de charge")
             .setContentText(text)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setContentIntent(openAppIntent())
             .build()
 
     private fun startAlert(pct: Int, limit: Int) {
-        if (ringtone?.isPlaying == true) return
+        if (alerting) return
+        alerting = true
 
         val mutePi = PendingIntent.getService(
             this, 1,
@@ -182,6 +232,8 @@ class ChargeService : Service() {
     }
 
     private fun stopAlert() {
+        if (!alerting) return
+        alerting = false
         ringtone?.stop()
         ringtone = null
         @Suppress("DEPRECATION")
@@ -190,13 +242,12 @@ class ChargeService : Service() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(receiver)
-        stopAlert()
-        if (blocked) {
-            blocked = false
-            io.execute { RootCharger.setCharging(true) }
+        unregisterReceiver(powerReceiver)
+        if (batteryRegistered) {
+            unregisterReceiver(batteryReceiver)
+            batteryRegistered = false
         }
-        io.shutdown()
+        stopAlert()
         super.onDestroy()
     }
 }

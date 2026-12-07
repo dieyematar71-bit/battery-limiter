@@ -1,63 +1,61 @@
 # Limiteur de charge (Android)
 
-Application Android pour surveiller la charge de la batterie et alerter à **85 %** (réglable de 50 à 100 %). Conçue pour un Tecno Camon 20 (Android 13, HiOS), compatible Android 8.0+.
+Application Android qui surveille la charge de la batterie et déclenche une alarme à **85 %** (réglable de 50 à 100 %). Conçue pour un Tecno Camon 20 (Android 13, HiOS), compatible Android 8.0+.
 
-## Ce que fait l'application
+## Fonctionnement
 
-- **Mode standard (sans root)** : un service au premier plan surveille le niveau. Quand le téléphone est branché et atteint la limite, une alarme sonore + vibration + notification « Débranchez le chargeur » se déclenche. Elle s'arrête au débranchement ou via le bouton « Couper l'alarme ».
-- **Mode root (expérimental)** : si le téléphone est rooté, l'application tente de couper la charge via le noyau, puis la rétablit 3 % sous la limite. Les chemins système varient selon les appareils : rien ne garantit leur présence sur le Camon 20. En cas d'échec, l'alarme standard prend le relais.
+- Un service au premier plan surveille le niveau pendant que le chargeur est branché.
+- À la limite : alarme sonore + vibration + notification « Débranchez le chargeur ». Elle s'arrête au débranchement ou via « Couper l'alarme ».
 - Redémarrage automatique de la surveillance après le démarrage du téléphone.
 
-> **Limite d'Android** : sans root, aucune application ne peut interrompre la charge elle-même. C'est pourquoi le mode standard alerte au lieu de couper.
+> Android n'autorise pas une application ordinaire à arrêter la charge : l'application alerte pour que vous débranchiez.
 
-## Obtenir l'APK (sans rien installer sur PC)
+## Faible consommation
 
-1. Créez un dépôt GitHub et poussez-y le contenu de ce dossier (branche `main`).
-2. Onglet **Actions** → le workflow « Build APK » se lance automatiquement (≈ 3-5 min).
-3. Ouvrez l'exécution terminée → section **Artifacts** → téléchargez `limiteur-de-charge-apk` (zip contenant l'APK).
-4. Pour une page de téléchargement permanente : créez un tag `v1.0.0` (`git tag v1.0.0 && git push --tags`) ; l'APK est alors joint à une **Release** GitHub.
+- Sur batterie, le service n'écoute que le branchement/débranchement.
+- Le niveau n'est surveillé que pendant la charge.
+- La notification n'est mise à jour que lorsque le pourcentage change.
 
-## Installer sur le téléphone
+## Hibernation des applications
 
-1. Copiez `limiteur-de-charge.apk` sur le téléphone.
-2. Ouvrez-le ; autorisez « Installer des applications inconnues » pour votre gestionnaire de fichiers/navigateur si demandé.
-3. Lancez l'application, acceptez les notifications, activez **Activer la surveillance**.
+Option « Hibernation » : au branchement du chargeur (une fois par branchement), l'application demande au système d'arrêter les processus en arrière-plan des applications installées par l'utilisateur (applications système exclues). Le bouton « Hiberner les applications maintenant » le fait à la demande.
 
-## Réglages importants sur Tecno (HiOS)
+Limites : Android ne permet pas à une application ordinaire de désactiver ou d'hiberner réellement d'autres applications. Seuls les processus d'arrière-plan sont arrêtés ; les applications peuvent se relancer (notifications push, alarmes). L'effet sur la vitesse de charge est modeste. Le bouton « Mode économie d'énergie du système » ouvre le réglage Android correspondant, à activer manuellement.
 
-HiOS tue agressivement les applications en arrière-plan. Pour une surveillance fiable :
+## Obtenir l'APK
 
-- Dans l'app : bouton « Désactiver l'optimisation de batterie » → Autoriser.
-- Paramètres → Applications → Limiteur de charge → activer le **démarrage automatique** / l'activité en arrière-plan (les noms varient selon la version).
-- Verrouillez l'application dans la vue des applications récentes (cadenas).
-- Vérifiez aussi si HiOS propose une option de protection de la charge dans Paramètres → Batterie.
+1. Poussez le contenu de ce dossier sur la branche `main` d'un dépôt GitHub.
+2. Onglet **Actions** → « Build APK » (≈ 3-5 min) → téléchargez l'artifact `limiteur-de-charge-apk`.
+3. Pour un lien permanent : créez une Release avec un tag `v1.3.0` ; l'APK y est joint automatiquement.
+
+## Installer
+
+Copiez l'APK sur le téléphone, ouvrez-le, autorisez les sources inconnues si demandé, lancez l'application, acceptez les notifications et activez la surveillance.
+
+## Réglages Tecno (HiOS)
+
+- Bouton « Désactiver l'optimisation de batterie » → Autoriser.
+- Activer le démarrage automatique / l'activité en arrière-plan de l'application.
+- Verrouiller l'application dans les applications récentes.
 
 ## Compiler en local
 
-Avec Android Studio (Hedgehog ou plus récent) : ouvrir le dossier, laisser Gradle se synchroniser, puis *Build → Build APK(s)*. En ligne de commande (Gradle 8.7+, JDK 17, SDK Android 34) :
-
-```
-gradle assembleRelease
-```
-
-APK produit : `app/build/outputs/apk/release/app-release.apk`.
+Android Studio (ouvrir le dossier, *Build → Build APK(s)*) ou, avec Gradle 8.7+, JDK 17 et SDK Android 34 : `gradle assembleRelease`. APK : `app/build/outputs/apk/release/app-release.apk`.
 
 ## Signature
 
-`keystore/release.jks` est une clé à usage personnel (mot de passe `batterylimiter`, alias `release`) incluse pour que tous vos builds soient signés de la même façon et se mettent à jour sans désinstallation. Si vous publiez l'application publiquement, générez votre propre clé et ne la versionnez pas.
+`keystore/release.jks` (mot de passe `batterylimiter`, alias `release`) est une clé à usage personnel qui permet les mises à jour sans désinstaller. Pour une publication publique, générez votre propre clé.
 
 ## Structure
 
 ```
 app/src/main/java/com/matar/batterylimiter/
-  MainActivity.kt   interface (limite, interrupteurs)
-  ChargeService.kt  service de surveillance + alarme
-  RootCharger.kt    coupure de charge (mode root)
+  MainActivity.kt   interface
+  ChargeService.kt  surveillance + alarme
+  Hibernator.kt     arrêt des applications en arrière-plan
   BootReceiver.kt   relance au démarrage
   Prefs.kt          réglages
-.github/workflows/build.yml   compilation automatique de l'APK
+.github/workflows/build.yml   compilation automatique
 ```
 
-## Licence
-
-MIT
+Licence : MIT
