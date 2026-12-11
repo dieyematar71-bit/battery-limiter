@@ -22,11 +22,22 @@ Option « Hibernation » : au branchement du chargeur (une fois par branchement)
 
 Limites : Android ne permet pas à une application ordinaire de désactiver ou d'hiberner réellement d'autres applications. Seuls les processus d'arrière-plan sont arrêtés ; les applications peuvent se relancer (notifications push, alarmes). L'effet sur la vitesse de charge est modeste. Le bouton « Mode économie d'énergie du système » ouvre le réglage Android correspondant, à activer manuellement.
 
+## Si la surveillance s'arrête (Tecno / HiOS)
+
+HiOS (bouton « poubelle » des applications récentes, « Accélérer » ou « Optimiser » de Phone Master) peut arrêter l'application de force. Dans ce cas, plus rien ne peut tourner tant que l'application n'est pas rouverte.
+
+- Verrouiller l'application dans les applications récentes (cadenas).
+- Phone Master : ajouter l'application à la liste blanche / aux applications protégées du nettoyage.
+- Paramètres de l'application : batterie « Sans restriction » et démarrage automatique activé.
+- Rouvrir l'application relance la surveillance automatiquement ; l'écran indique « Surveillance : active ✔ » ou « arrêtée ✘ ».
+- Une tâche de contrôle (toutes les 15 minutes environ) tente aussi de relancer le service, sans garantie.
+- Le bouton « Tester l'alarme (8 s) » vérifie le son et les notifications.
+
 ## Obtenir l'APK
 
 1. Poussez le contenu de ce dossier sur la branche `main` d'un dépôt GitHub.
 2. Onglet **Actions** → « Build APK » (≈ 3-5 min) → téléchargez l'artifact `limiteur-de-charge-apk`.
-3. Pour un lien permanent : créez une Release avec un tag `v1.3.0` ; l'APK y est joint automatiquement.
+3. Pour un lien permanent : créez une Release avec un tag `v1.4.0` ; l'APK y est joint automatiquement.
 
 ## Installer
 

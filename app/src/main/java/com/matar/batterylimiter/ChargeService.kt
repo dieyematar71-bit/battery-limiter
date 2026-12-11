@@ -16,7 +16,9 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 
@@ -30,6 +32,10 @@ class ChargeService : Service() {
 
     companion object {
         const val ACTION_MUTE = "com.matar.batterylimiter.MUTE"
+        const val ACTION_TEST = "com.matar.batterylimiter.TEST"
+
+        /** Vrai tant que le service tourne dans ce processus. */
+        @Volatile var running = false
         private const val CH_STATUS = "status"
         private const val CH_ALERT = "alert"
         private const val ID_STATUS = 1
@@ -42,6 +48,12 @@ class ChargeService : Service() {
         fun stop(c: Context) {
             c.stopService(Intent(c, ChargeService::class.java))
         }
+
+        fun test(c: Context) {
+            c.startForegroundService(
+                Intent(c, ChargeService::class.java).setAction(ACTION_TEST)
+            )
+        }
     }
 
     private var ringtone: Ringtone? = null
@@ -52,6 +64,7 @@ class ChargeService : Service() {
     private var lastPct = -1
     private var lastPlugged = false
     private var lastLimit = -1
+    private val main = Handler(Looper.getMainLooper())
 
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
@@ -70,6 +83,7 @@ class ChargeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         nm.createNotificationChannel(
             NotificationChannel(CH_STATUS, "Surveillance", NotificationManager.IMPORTANCE_LOW)
         )
@@ -92,9 +106,19 @@ class ChargeService : Service() {
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
             }
         )
+        Watchdog.schedule(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_TEST) {
+            val p = registerReceiver(null, batteryFilter)?.let { percent(it) } ?: 0
+            startAlert(p.coerceAtLeast(0), Prefs.limit(this))
+            main.postDelayed({
+                stopAlert()
+                if (!Prefs.enabled(this)) stopSelf()
+            }, 8000)
+            return START_STICKY
+        }
         if (intent?.action == ACTION_MUTE) {
             muted = true
             stopAlert()
@@ -241,7 +265,19 @@ class ChargeService : Service() {
         nm.cancel(ID_ALERT)
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (Prefs.enabled(this)) {
+            try {
+                start(applicationContext)
+            } catch (e: Exception) {
+            }
+        }
+    }
+
     override fun onDestroy() {
+        running = false
+        main.removeCallbacksAndMessages(null)
         unregisterReceiver(powerReceiver)
         if (batteryRegistered) {
             unregisterReceiver(batteryReceiver)

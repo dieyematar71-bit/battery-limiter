@@ -43,6 +43,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (Prefs.enabled(this)) {
+            if (!ChargeService.running) ChargeService.start(this)
+            Watchdog.schedule(this)
+        }
+        window.decorView.postDelayed({
+            registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { refresh(it) }
+        }, 1000)
         registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { refresh(it) }
     }
 
@@ -56,7 +63,9 @@ class MainActivity : Activity() {
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
         val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         val pct = if (level >= 0 && scale > 0) level * 100 / scale else 0
-        status.text = "Batterie : $pct %\nÉtat : " + if (plugged) "branché" else "sur batterie"
+        val svc = if (ChargeService.running) "active ✔" else "arrêtée ✘"
+        status.text = "Batterie : $pct %\nÉtat : " + (if (plugged) "branché" else "sur batterie") +
+            "\nSurveillance : $svc"
     }
 
     private fun buildUi(): View {
@@ -107,7 +116,13 @@ class MainActivity : Activity() {
             setPadding(0, dp(20), 0, dp(8))
             setOnCheckedChangeListener { _, on ->
                 Prefs.setEnabled(this@MainActivity, on)
-                if (on) ChargeService.start(this@MainActivity) else ChargeService.stop(this@MainActivity)
+                if (on) {
+                    ChargeService.start(this@MainActivity)
+                    Watchdog.schedule(this@MainActivity)
+                } else {
+                    ChargeService.stop(this@MainActivity)
+                    Watchdog.cancel(this@MainActivity)
+                }
             }
         }
         root.addView(monitor)
@@ -144,6 +159,23 @@ class MainActivity : Activity() {
                 } catch (e: Exception) {
                     Toast.makeText(this@MainActivity, "Réglage indisponible", Toast.LENGTH_SHORT).show()
                 }
+            }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Tester l'alarme (8 s)"
+            setOnClickListener { ChargeService.test(this@MainActivity) }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Paramètres de l'application (batterie, démarrage)"
+            setOnClickListener {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
             }
         })
 
